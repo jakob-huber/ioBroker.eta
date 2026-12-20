@@ -69,13 +69,14 @@ function assertSuccess(doc) {
 }
 function parseMenu(doc) {
   const entries = [];
+  const seen = /* @__PURE__ */ new Set();
   for (const fub of asArray(asRecord(doc.menu)?.fub)) {
     const record = asRecord(fub);
     if (!record) {
       continue;
     }
     const name = stringAttr(record, "name");
-    walkObjects(asArray(record.object), name ? [name] : [], entries);
+    walkObjects(asArray(record.object), name ? [name] : [], null, entries, seen);
   }
   return entries;
 }
@@ -184,7 +185,7 @@ function parseValueNode(record) {
     textOffset: positiveInt(record.advTextOffset, 0)
   };
 }
-function walkObjects(nodes, ancestors, into) {
+function walkObjects(nodes, ancestors, parent, into, seen) {
   for (const node of nodes) {
     const record = asRecord(node);
     if (!record) {
@@ -193,10 +194,11 @@ function walkObjects(nodes, ancestors, into) {
     const name = stringAttr(record, "name");
     const path = name ? [...ancestors, name] : ancestors;
     const uri = (0, import_eta_values.tryNormalizeAddress)(stringAttr(record, "uri"));
-    if (uri && !into.some((entry) => entry.uri === uri)) {
-      into.push({ uri, name, path });
+    if (uri && !seen.has(uri)) {
+      seen.add(uri);
+      into.push({ uri, name, path, parent });
     }
-    walkObjects(asArray(record.object), path, into);
+    walkObjects(asArray(record.object), path, uri ?? parent, into, seen);
   }
 }
 function addressOf(record) {

@@ -1,6 +1,6 @@
 {
   "name": "iobroker.eta",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Reads and writes ETA heating datapoints over the ETAtouch REST API",
   "author": {
     "name": "Jakob Huber",

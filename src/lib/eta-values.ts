@@ -22,18 +22,6 @@ export function tryNormalizeAddress(uri: string): string | null {
 	}
 }
 
-export function stateIdForUri(uri: string): string {
-	return normalizeAddress(uri).replaceAll("/", "_");
-}
-
-export function uriFromStateId(id: string): string | null {
-	const parts = id.split("_");
-	if (parts.length !== 5 || parts.some(part => !/^\d+$/.test(part))) {
-		return null;
-	}
-	return parts.join("/");
-}
-
 export function toReading(value: EtaValue, info?: EtaVarInfo): EtaReading {
 	const unit = value.unit || info?.unit || "";
 	if (UNAVAILABLE.has(value.text.trim())) {

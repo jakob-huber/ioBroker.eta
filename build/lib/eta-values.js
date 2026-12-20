@@ -21,10 +21,8 @@ __export(eta_values_exports, {
   encodeWrite: () => encodeWrite,
   normalizeAddress: () => normalizeAddress,
   roleFor: () => roleFor,
-  stateIdForUri: () => stateIdForUri,
   toReading: () => toReading,
-  tryNormalizeAddress: () => tryNormalizeAddress,
-  uriFromStateId: () => uriFromStateId
+  tryNormalizeAddress: () => tryNormalizeAddress
 });
 module.exports = __toCommonJS(eta_values_exports);
 const UNAVAILABLE = /* @__PURE__ */ new Set(["xxx", "---"]);
@@ -42,16 +40,6 @@ function tryNormalizeAddress(uri) {
   } catch {
     return null;
   }
-}
-function stateIdForUri(uri) {
-  return normalizeAddress(uri).replaceAll("/", "_");
-}
-function uriFromStateId(id) {
-  const parts = id.split("_");
-  if (parts.length !== 5 || parts.some((part) => !/^\d+$/.test(part))) {
-    return null;
-  }
-  return parts.join("/");
 }
 function toReading(value, info) {
   const unit = value.unit || info?.unit || "";
@@ -129,9 +117,7 @@ function coerceNumber(value) {
   encodeWrite,
   normalizeAddress,
   roleFor,
-  stateIdForUri,
   toReading,
-  tryNormalizeAddress,
-  uriFromStateId
+  tryNormalizeAddress
 });
 //# sourceMappingURL=eta-values.js.map

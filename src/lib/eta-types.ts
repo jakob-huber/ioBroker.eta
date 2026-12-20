@@ -44,6 +44,7 @@ export interface EtaMenuEntry {
 	uri: string;
 	name: string;
 	path: string[];
+	parent: string | null;
 }
 
 export class EtaResponseError extends Error {

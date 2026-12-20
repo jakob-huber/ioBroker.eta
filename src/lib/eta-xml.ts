@@ -47,13 +47,14 @@ export function assertSuccess(doc: EtaNode): void {
 
 export function parseMenu(doc: EtaNode): EtaMenuEntry[] {
 	const entries: EtaMenuEntry[] = [];
+	const seen = new Set<string>();
 	for (const fub of asArray(asRecord(doc.menu)?.fub)) {
 		const record = asRecord(fub);
 		if (!record) {
 			continue;
 		}
 		const name = stringAttr(record, "name");
-		walkObjects(asArray(record.object), name ? [name] : [], entries);
+		walkObjects(asArray(record.object), name ? [name] : [], null, entries, seen);
 	}
 	return entries;
 }
@@ -169,7 +170,13 @@ function parseValueNode(record: EtaNode): EtaValue {
 	};
 }
 
-function walkObjects(nodes: unknown[], ancestors: string[], into: EtaMenuEntry[]): void {
+function walkObjects(
+	nodes: unknown[],
+	ancestors: string[],
+	parent: string | null,
+	into: EtaMenuEntry[],
+	seen: Set<string>,
+): void {
 	for (const node of nodes) {
 		const record = asRecord(node);
 		if (!record) {
@@ -178,10 +185,11 @@ function walkObjects(nodes: unknown[], ancestors: string[], into: EtaMenuEntry[]
 		const name = stringAttr(record, "name");
 		const path = name ? [...ancestors, name] : ancestors;
 		const uri = tryNormalizeAddress(stringAttr(record, "uri"));
-		if (uri && !into.some(entry => entry.uri === uri)) {
-			into.push({ uri, name, path });
+		if (uri && !seen.has(uri)) {
+			seen.add(uri);
+			into.push({ uri, name, path, parent });
 		}
-		walkObjects(asArray(record.object), path, into);
+		walkObjects(asArray(record.object), path, uri ?? parent, into, seen);
 	}
 }
 

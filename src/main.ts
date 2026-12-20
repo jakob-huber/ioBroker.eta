@@ -1,14 +1,19 @@
 import * as utils from "@iobroker/adapter-core";
 import { EtaClient } from "./lib/eta-client";
-import type { EtaMenuEntry, EtaVarInfo } from "./lib/eta-types";
-import { encodeWrite, roleFor, stateIdForUri, toReading, uriFromStateId } from "./lib/eta-values";
+import { buildTree, type TreeState } from "./lib/eta-tree";
+import type { EtaVarInfo } from "./lib/eta-types";
+import { encodeWrite, roleFor, toReading } from "./lib/eta-values";
+
+const KEPT_IDS = ["info", "info.connection", "errors", "errors.count", "errors.text"];
 
 class Eta extends utils.Adapter {
 	private client: EtaClient | null = null;
 	private timer: ioBroker.Timeout | undefined;
 	private stopped = false;
 	private polling = false;
-	private menu: EtaMenuEntry[] = [];
+	private states: TreeState[] = [];
+	private readonly byId = new Map<string, TreeState>();
+	private readonly groupStates = new Set<string>();
 	private readonly infos = new Map<string, EtaVarInfo>();
 	private readonly lastValues = new Map<string, ioBroker.StateValue>();
 
@@ -41,21 +46,26 @@ class Eta extends utils.Adapter {
 		}
 		this.polling = true;
 		try {
-			if (discover || this.menu.length === 0) {
-				this.menu = await this.client.menu();
-				await this.ensureObjects(this.menu);
-				this.log.info(`ETA menu contains ${this.menu.length} datapoints`);
+			if (discover || this.states.length === 0) {
+				await this.ensureObjects(await this.client.menu());
+				this.log.info(`ETA menu contains ${this.states.length} datapoints`);
 			}
-			const values = await this.client.read(this.menu.map(entry => entry.uri));
-			for (const entry of this.menu) {
-				const value = values.get(entry.uri);
+			const values = await this.client.read(this.states.map(state => state.uri));
+			for (const state of this.states) {
+				const value = values.get(state.uri);
 				if (!value) {
 					continue;
 				}
-				const reading = toReading(value, this.infos.get(entry.uri));
-				const id = stateIdForUri(entry.uri);
-				this.lastValues.set(id, reading.value);
-				await this.setState(id, { val: reading.value, ack: true });
+				if (state.group && !this.groupStates.has(state.id)) {
+					if (value.text.trim() === "") {
+						continue;
+					}
+					await this.createDatapoint(state);
+					this.groupStates.add(state.id);
+				}
+				const reading = toReading(value, this.infos.get(state.uri));
+				this.lastValues.set(state.id, reading.value);
+				await this.setState(state.id, { val: reading.value, ack: true });
 			}
 			await this.publishErrors();
 			await this.setState("info.connection", true, true);
@@ -81,33 +91,31 @@ class Eta extends utils.Adapter {
 		}, seconds * 1000);
 	}
 
-	private async ensureObjects(entries: EtaMenuEntry[]): Promise<void> {
-		for (const entry of entries) {
-			const id = stateIdForUri(entry.uri);
-			await this.extendObject(id, {
-				type: "state",
-				common: {
-					name: entry.name,
-					type: "mixed",
-					role: "value",
-					read: true,
-					write: false,
-				},
-				native: {
-					uri: entry.uri,
-					path: entry.path,
-				},
-			});
+	private async ensureObjects(menu: Parameters<typeof buildTree>[0]): Promise<void> {
+		const tree = buildTree(menu);
+		this.states = tree.states;
+		this.byId.clear();
+		for (const state of tree.states) {
+			this.byId.set(state.id, state);
 		}
+		for (const node of tree.nodes) {
+			await this.extendObject(node.id, { type: node.type, common: { name: node.name }, native: node.native });
+		}
+		for (const state of tree.states) {
+			if (!state.group) {
+				await this.createDatapoint(state);
+			}
+		}
+		await this.removeStaleObjects([...tree.nodes.map(node => node.id), ...tree.states.map(state => state.id)]);
 		await this.setObjectNotExistsAsync("errors", {
 			type: "channel",
-			common: { name: "Errors" },
+			common: { name: "Störungen" },
 			native: {},
 		});
 		await this.setObjectNotExistsAsync("errors.count", {
 			type: "state",
 			common: {
-				name: "Active faults",
+				name: "Anzahl aktiver Störungen",
 				type: "number",
 				role: "value",
 				read: true,
@@ -119,7 +127,7 @@ class Eta extends utils.Adapter {
 		await this.setObjectNotExistsAsync("errors.text", {
 			type: "state",
 			common: {
-				name: "Active fault messages",
+				name: "Aktive Störmeldungen",
 				type: "string",
 				role: "text",
 				read: true,
@@ -130,31 +138,65 @@ class Eta extends utils.Adapter {
 		});
 	}
 
+	private async createDatapoint(state: TreeState): Promise<void> {
+		await this.extendObject(state.id, {
+			type: "state",
+			common: {
+				name: state.name,
+				desc: state.path.join(" › "),
+				type: "mixed",
+				role: "value",
+				read: true,
+				write: false,
+			},
+			native: { uri: state.uri, path: state.path },
+		});
+	}
+
+	private async removeStaleObjects(ids: string[]): Promise<void> {
+		const keep = new Set([...KEPT_IDS, ...ids]);
+		const existing = await this.getAdapterObjectsAsync();
+		let removed = 0;
+		const prefix = `${this.namespace}.`;
+		for (const fullId of Object.keys(existing)) {
+			const id = fullId.slice(prefix.length);
+			if (fullId.startsWith(prefix) && !keep.has(id)) {
+				await this.delObjectAsync(id);
+				removed += 1;
+			}
+		}
+		if (removed > 0) {
+			this.log.info(`Removed ${removed} ETA objects that are no longer in the menu`);
+		}
+	}
+
 	private async loadVarInfos(): Promise<void> {
 		if (!this.client) {
 			return;
 		}
 		let loaded = 0;
-		for (const entry of this.menu) {
+		for (const state of this.states) {
 			if (this.stopped) {
 				return;
 			}
+			if (state.group && !this.groupStates.has(state.id)) {
+				continue;
+			}
 			try {
-				const info = await this.client.varInfo(entry.uri);
-				this.infos.set(entry.uri, info);
-				await this.applyInfo(entry, info);
+				const info = await this.client.varInfo(state.uri);
+				this.infos.set(state.uri, info);
+				await this.applyInfo(state, info);
 				loaded += 1;
 			} catch (error) {
 				this.log.debug(
-					`No variable info for ${entry.uri}: ${error instanceof Error ? error.message : String(error)}`,
+					`No variable info for ${state.uri}: ${error instanceof Error ? error.message : String(error)}`,
 				);
 			}
 		}
 		this.log.info(`Loaded variable info for ${loaded} ETA datapoints`);
 	}
 
-	private async applyInfo(entry: EtaMenuEntry, info: EtaVarInfo): Promise<void> {
-		const id = stateIdForUri(entry.uri);
+	private async applyInfo(state: TreeState, info: EtaVarInfo): Promise<void> {
 		const unit = info.unit || undefined;
 		const scale = info.scale || 1;
 		const states =
@@ -162,10 +204,11 @@ class Eta extends utils.Adapter {
 				? Object.fromEntries(info.options.map(option => [option.label, option.label]))
 				: undefined;
 		const type = info.options.length > 0 || info.type === "TEXT" ? "string" : "number";
-		await this.extendObject(id, {
+		await this.extendObject(state.id, {
 			type: "state",
 			common: {
-				name: entry.name,
+				name: state.name,
+				desc: state.path.join(" › "),
 				type,
 				role: roleFor(info.unit, info.writable, info.options.length > 0),
 				read: true,
@@ -176,8 +219,8 @@ class Eta extends utils.Adapter {
 				...(states ? { states } : {}),
 			},
 			native: {
-				uri: entry.uri,
-				path: entry.path,
+				uri: state.uri,
+				path: state.path,
 				writable: info.writable,
 			},
 		});
@@ -200,11 +243,11 @@ class Eta extends utils.Adapter {
 			return;
 		}
 		const shortId = id.startsWith(`${this.namespace}.`) ? id.slice(this.namespace.length + 1) : id;
-		const uri = uriFromStateId(shortId);
-		if (!uri) {
+		const target = this.byId.get(shortId);
+		if (!target) {
 			return;
 		}
-		void this.handleWrite(shortId, uri, state.val);
+		void this.handleWrite(shortId, target.uri, state.val);
 	}
 
 	private async handleWrite(id: string, uri: string, value: ioBroker.StateValue): Promise<void> {

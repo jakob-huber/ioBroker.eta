@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { encodeWrite, stateIdForUri, toReading, uriFromStateId } from "./eta-values";
+import { encodeWrite, toReading } from "./eta-values";
 import type { EtaValue, EtaVarInfo } from "./eta-types";
 
 const temperature: EtaValue = {
@@ -13,11 +13,6 @@ const temperature: EtaValue = {
 };
 
 describe("ETA values", () => {
-	it("maps a URI to the planned state id", () => {
-		assert.equal(stateIdForUri("/264/10241/0/11127/0"), "264_10241_0_11127_0");
-		assert.equal(uriFromStateId("264_10241_0_11127_0"), "264/10241/0/11127/0");
-	});
-
 	it("scales a numeric reading and drops unavailable text", () => {
 		assert.equal(toReading(temperature).value, 5.1);
 		assert.equal(toReading({ ...temperature, text: "xxx", raw: 0 }).value, null);
