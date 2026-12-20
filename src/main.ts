@@ -2,7 +2,7 @@ import * as utils from "@iobroker/adapter-core";
 import { EtaClient } from "./lib/eta-client";
 import { buildTree, type TreeState } from "./lib/eta-tree";
 import type { EtaVarInfo } from "./lib/eta-types";
-import { encodeWrite, roleFor, toReading } from "./lib/eta-values";
+import { commonTypeFor, encodeWrite, kindOf, roleFor, toReading } from "./lib/eta-values";
 
 const KEPT_IDS = ["info", "info.connection", "errors", "errors.count", "errors.text"];
 
@@ -17,6 +17,7 @@ class Eta extends utils.Adapter {
 	private readonly infos = new Map<string, EtaVarInfo>();
 	private readonly lastValues = new Map<string, ioBroker.StateValue>();
 	private readonly units = new Map<string, string>();
+	private readonly texts = new Map<string, string>();
 
 	public constructor(options: Partial<utils.AdapterOptions> = {}) {
 		super({
@@ -61,13 +62,14 @@ class Eta extends utils.Adapter {
 					if (value.text.trim() === "") {
 						continue;
 					}
-					await this.createDatapoint(state);
+					await this.createDatapoint(state, {});
 					this.groupStates.add(state.id);
 				}
 				const reading = toReading(value, this.infos.get(state.uri));
 				if (value.unit) {
 					this.units.set(state.uri, value.unit);
 				}
+				this.texts.set(state.uri, value.text);
 				this.lastValues.set(state.id, reading.value);
 				await this.setState(state.id, { val: reading.value, ack: true });
 			}
@@ -105,12 +107,22 @@ class Eta extends utils.Adapter {
 		for (const node of tree.nodes) {
 			await this.extendObject(node.id, { type: node.type, common: { name: node.name }, native: node.native });
 		}
-		for (const state of tree.states) {
-			if (!state.group) {
-				await this.createDatapoint(state);
+		const existing = await this.getAdapterObjectsAsync();
+		for (const obj of Object.values(existing)) {
+			const native = obj.native as { uri?: string; info?: EtaVarInfo } | undefined;
+			if (obj.type === "state" && native?.uri && native.info) {
+				this.infos.set(native.uri, native.info);
 			}
 		}
-		await this.removeStaleObjects([...tree.nodes.map(node => node.id), ...tree.states.map(state => state.id)]);
+		for (const state of tree.states) {
+			if (!state.group) {
+				await this.createDatapoint(state, existing);
+			}
+		}
+		await this.removeStaleObjects(existing, [
+			...tree.nodes.map(node => node.id),
+			...tree.states.map(state => state.id),
+		]);
 		await this.setObjectNotExistsAsync("errors", {
 			type: "channel",
 			common: { name: "Störungen" },
@@ -142,24 +154,21 @@ class Eta extends utils.Adapter {
 		});
 	}
 
-	private async createDatapoint(state: TreeState): Promise<void> {
-		await this.extendObject(state.id, {
+	private async createDatapoint(state: TreeState, existing: Record<string, ioBroker.Object>): Promise<void> {
+		const common = { name: state.name, desc: state.path.join(" › ") };
+		if (existing[`${this.namespace}.${state.id}`] || (await this.getObjectAsync(state.id))) {
+			await this.extendObject(state.id, { common, native: { uri: state.uri, path: state.path } });
+			return;
+		}
+		await this.setObjectAsync(state.id, {
 			type: "state",
-			common: {
-				name: state.name,
-				desc: state.path.join(" › "),
-				type: "mixed",
-				role: "value",
-				read: true,
-				write: false,
-			},
+			common: { ...common, type: "mixed", role: "value", read: true, write: false },
 			native: { uri: state.uri, path: state.path },
 		});
 	}
 
-	private async removeStaleObjects(ids: string[]): Promise<void> {
+	private async removeStaleObjects(existing: Record<string, ioBroker.Object>, ids: string[]): Promise<void> {
 		const keep = new Set([...KEPT_IDS, ...ids]);
-		const existing = await this.getAdapterObjectsAsync();
 		let removed = 0;
 		const prefix = `${this.namespace}.`;
 		for (const fullId of Object.keys(existing)) {
@@ -201,45 +210,46 @@ class Eta extends utils.Adapter {
 	}
 
 	private async applyInfo(state: TreeState, info: EtaVarInfo): Promise<void> {
-		const unit = info.unit || this.units.get(state.uri) || undefined;
+		const obj = await this.getObjectAsync(state.id);
+		if (obj?.type !== "state") {
+			return;
+		}
+		const kind = kindOf(info, this.texts.get(state.uri));
+		const writable = info.writable && kind !== "text" && kind !== "date";
+		const unit = kind === "number" ? info.unit || this.units.get(state.uri) || "" : "";
 		const scale = info.scale || 1;
-		const states =
-			info.options.length > 0
-				? Object.fromEntries(info.options.map(option => [option.label, option.label]))
-				: undefined;
-		const type = info.options.length > 0 || info.type === "TEXT" ? "string" : "number";
-		await this.extendObject(state.id, {
+		// Rebuilt rather than extended so stale unit, states and the ETA input range (which readings such as
+		// elapsed durations exceed) are removed; custom settings such as history are kept.
+		const { unit: _unit, min: _min, max: _max, states: _states, ...kept } = obj.common;
+		const common: ioBroker.StateCommon = {
+			...kept,
+			name: state.name,
+			desc: state.path.join(" › "),
+			type: commonTypeFor(kind),
+			role: roleFor(kind, unit, writable),
+			read: true,
+			write: writable,
+		};
+		if (unit) {
+			common.unit = unit;
+		}
+		if (kind === "boolean") {
+			common.states = { true: info.options[1].label, false: info.options[0].label };
+		} else if (kind === "option") {
+			common.states = Object.fromEntries(info.options.map(option => [option.label, option.label]));
+		}
+		await this.setObjectAsync(state.id, {
 			type: "state",
-			common: {
-				name: state.name,
-				desc: state.path.join(" › "),
-				type,
-				role: roleFor(unit ?? "", info.writable, info.options.length > 0),
-				read: true,
-				write: info.writable,
-				...(unit ? { unit } : {}),
-				...(states ? { states } : {}),
-			},
+			common,
 			native: {
 				uri: state.uri,
 				path: state.path,
-				writable: info.writable,
+				writable,
+				info,
 				...(info.min != null ? { writeMin: info.min / scale } : {}),
 				...(info.max != null ? { writeMax: info.max / scale } : {}),
 			},
 		});
-		await this.dropRange(state.id);
-	}
-
-	/** The ETA range only limits input; readings such as elapsed durations exceed it and would warn on every poll. */
-	private async dropRange(id: string): Promise<void> {
-		const obj = await this.getObjectAsync(id);
-		if (obj?.type !== "state" || (obj.common.min === undefined && obj.common.max === undefined)) {
-			return;
-		}
-		delete obj.common.min;
-		delete obj.common.max;
-		await this.setObjectAsync(id, obj);
 	}
 
 	private async publishErrors(): Promise<void> {
@@ -274,7 +284,7 @@ class Eta extends utils.Adapter {
 			await this.setState(id, { val: previous, ack: true });
 			return;
 		}
-		if (!info.writable) {
+		if (!info.writable || ["text", "date"].includes(kindOf(info, this.texts.get(uri)))) {
 			this.log.warn(`Ignoring write to read-only ETA datapoint ${uri}`);
 			await this.setState(id, { val: previous, ack: true });
 			return;

@@ -27,7 +27,7 @@ export interface EtaValue {
 
 export interface EtaReading {
 	uri: string;
-	value: number | string | null;
+	value: number | string | boolean | null;
 	text: string;
 	unit: string;
 }

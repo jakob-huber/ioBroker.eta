@@ -18,7 +18,10 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var eta_values_exports = {};
 __export(eta_values_exports, {
+  booleanCodes: () => booleanCodes,
+  commonTypeFor: () => commonTypeFor,
   encodeWrite: () => encodeWrite,
+  kindOf: () => kindOf,
   normalizeAddress: () => normalizeAddress,
   roleFor: () => roleFor,
   toReading: () => toReading,
@@ -26,6 +29,38 @@ __export(eta_values_exports, {
 });
 module.exports = __toCommonJS(eta_values_exports);
 const UNAVAILABLE = /* @__PURE__ */ new Set(["xxx", "---"]);
+const BOOLEAN_PAIRS = [
+  ["Aus", "Ein"],
+  ["Nein", "Ja"],
+  ["Nicht invertiert", "Invertiert"]
+];
+const DATE_TEXT = /^\d{2}\.\d{2}\.\d{4}( \d{2}:\d{2}(:\d{2})?)?$/;
+const TIMESLOT_TEXT = /^\d{2}:\d{2} - \d{2}:\d{2}/;
+function booleanCodes(info) {
+  if (info?.options.length !== 2) {
+    return null;
+  }
+  const [first, second] = info.options;
+  const pair = BOOLEAN_PAIRS.find(([off, on]) => first.label === off && second.label === on);
+  return pair ? { off: first.raw, on: second.raw } : null;
+}
+function kindOf(info, text = "") {
+  if (booleanCodes(info)) {
+    return "boolean";
+  }
+  if (info && info.options.length > 0) {
+    return "option";
+  }
+  const sample = text.trim();
+  if (DATE_TEXT.test(sample)) {
+    return "date";
+  }
+  const type = info?.type.toUpperCase() ?? "";
+  if (type === "TEXT" || type.includes("TIME") || TIMESLOT_TEXT.test(sample)) {
+    return "text";
+  }
+  return "number";
+}
 function normalizeAddress(uri) {
   const parts = uri.trim().split("/").filter((part) => part.length > 0);
   const tail = parts.slice(-5);
@@ -43,19 +78,26 @@ function tryNormalizeAddress(uri) {
 }
 function toReading(value, info) {
   const unit = value.unit || info?.unit || "";
-  if (UNAVAILABLE.has(value.text.trim())) {
+  const text = value.text.trim();
+  if (text === "" || UNAVAILABLE.has(text)) {
     return { uri: value.uri, value: null, text: value.text, unit };
+  }
+  const codes = booleanCodes(info);
+  if (codes && (value.raw === codes.on || value.raw === codes.off)) {
+    return { uri: value.uri, value: value.raw === codes.on, text: value.text, unit };
   }
   const option = info?.options.find((item) => item.raw === value.raw);
   if (option) {
     return { uri: value.uri, value: option.label, text: option.label, unit };
   }
-  if (value.textOffset || info?.type === "TEXT") {
-    return { uri: value.uri, value: value.text, text: value.text, unit };
+  const kind = kindOf(info, text);
+  if (value.textOffset || kind === "text" || kind === "date") {
+    return { uri: value.uri, value: text, text: value.text, unit };
   }
-  const scaled = value.raw / (value.scale || 1);
-  const factor = 10 ** value.decPlaces;
-  const numeric = Math.round(scaled * factor) / factor;
+  const scale = value.scale || 1;
+  const digits = Math.max(value.decPlaces, Math.ceil(Math.log10(scale)));
+  const factor = 10 ** digits;
+  const numeric = Math.round(value.raw / scale * factor) / factor;
   return { uri: value.uri, value: numeric, text: value.text, unit };
 }
 function encodeWrite(info, value) {
@@ -64,6 +106,13 @@ function encodeWrite(info, value) {
   }
   if (info.type.toUpperCase().includes("TIME")) {
     throw new Error(`${info.name} uses a time interval and cannot be written as a single value`);
+  }
+  const codes = booleanCodes(info);
+  if (codes && typeof value === "boolean") {
+    return value ? codes.on : codes.off;
+  }
+  if (codes && (value === 0 || value === 1)) {
+    return value === 1 ? codes.on : codes.off;
   }
   if (info.options.length > 0) {
     return encodeOption(info, value);
@@ -81,14 +130,32 @@ function encodeWrite(info, value) {
   }
   return raw;
 }
-function roleFor(unit, writable, hasOptions) {
-  if (hasOptions) {
-    return writable ? "state" : "text";
+function roleFor(kind, unit, writable) {
+  switch (kind) {
+    case "boolean":
+      return writable ? "switch" : "indicator";
+    case "option":
+      return writable ? "level.mode" : "text";
+    case "date":
+      return "date";
+    case "text":
+      return "text";
+    default:
+      break;
   }
   if (unit === "\xB0C") {
     return writable ? "level.temperature" : "value.temperature";
   }
+  if (unit === "s") {
+    return writable ? "level.timer" : "value.interval";
+  }
   return writable ? "level" : "value";
+}
+function commonTypeFor(kind) {
+  if (kind === "boolean") {
+    return "boolean";
+  }
+  return kind === "number" ? "number" : "string";
 }
 function encodeOption(info, value) {
   if (typeof value === "string") {
@@ -114,7 +181,10 @@ function coerceNumber(value) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  booleanCodes,
+  commonTypeFor,
   encodeWrite,
+  kindOf,
   normalizeAddress,
   roleFor,
   toReading,

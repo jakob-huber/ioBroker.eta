@@ -1,8 +1,21 @@
 {
     "common": {
         "name": "eta",
-        "version": "0.1.1",
+        "version": "0.2.0",
         "news": {
+            "0.2.0": {
+                "en": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "de": "Boolesche Werte für Aus/Ein und Nein/Ja, Zeitfenster und Datumswerte als Text, volle Genauigkeit für skalierte Zahlen",
+                "ru": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "pt": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "nl": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "fr": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "it": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "es": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "pl": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "uk": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers",
+                "zh-cn": "Booleans for Aus/Ein and Nein/Ja, time slots and dates as text, full precision for scaled numbers"
+            },
             "0.1.1": {
                 "en": "No min/max warnings for readings outside the boiler input range; units taken from readings",
                 "de": "Keine Min/Max-Warnungen mehr für Werte außerhalb des Eingabebereichs; Einheiten aus den Messwerten",

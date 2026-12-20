@@ -37,6 +37,7 @@ class Eta extends utils.Adapter {
   infos = /* @__PURE__ */ new Map();
   lastValues = /* @__PURE__ */ new Map();
   units = /* @__PURE__ */ new Map();
+  texts = /* @__PURE__ */ new Map();
   constructor(options = {}) {
     super({
       ...options,
@@ -78,13 +79,14 @@ class Eta extends utils.Adapter {
           if (value.text.trim() === "") {
             continue;
           }
-          await this.createDatapoint(state);
+          await this.createDatapoint(state, {});
           this.groupStates.add(state.id);
         }
         const reading = (0, import_eta_values.toReading)(value, this.infos.get(state.uri));
         if (value.unit) {
           this.units.set(state.uri, value.unit);
         }
+        this.texts.set(state.uri, value.text);
         this.lastValues.set(state.id, reading.value);
         await this.setState(state.id, { val: reading.value, ack: true });
       }
@@ -120,12 +122,22 @@ class Eta extends utils.Adapter {
     for (const node of tree.nodes) {
       await this.extendObject(node.id, { type: node.type, common: { name: node.name }, native: node.native });
     }
-    for (const state of tree.states) {
-      if (!state.group) {
-        await this.createDatapoint(state);
+    const existing = await this.getAdapterObjectsAsync();
+    for (const obj of Object.values(existing)) {
+      const native = obj.native;
+      if (obj.type === "state" && native?.uri && native.info) {
+        this.infos.set(native.uri, native.info);
       }
     }
-    await this.removeStaleObjects([...tree.nodes.map((node) => node.id), ...tree.states.map((state) => state.id)]);
+    for (const state of tree.states) {
+      if (!state.group) {
+        await this.createDatapoint(state, existing);
+      }
+    }
+    await this.removeStaleObjects(existing, [
+      ...tree.nodes.map((node) => node.id),
+      ...tree.states.map((state) => state.id)
+    ]);
     await this.setObjectNotExistsAsync("errors", {
       type: "channel",
       common: { name: "St\xF6rungen" },
@@ -156,23 +168,20 @@ class Eta extends utils.Adapter {
       native: {}
     });
   }
-  async createDatapoint(state) {
-    await this.extendObject(state.id, {
+  async createDatapoint(state, existing) {
+    const common = { name: state.name, desc: state.path.join(" \u203A ") };
+    if (existing[`${this.namespace}.${state.id}`] || await this.getObjectAsync(state.id)) {
+      await this.extendObject(state.id, { common, native: { uri: state.uri, path: state.path } });
+      return;
+    }
+    await this.setObjectAsync(state.id, {
       type: "state",
-      common: {
-        name: state.name,
-        desc: state.path.join(" \u203A "),
-        type: "mixed",
-        role: "value",
-        read: true,
-        write: false
-      },
+      common: { ...common, type: "mixed", role: "value", read: true, write: false },
       native: { uri: state.uri, path: state.path }
     });
   }
-  async removeStaleObjects(ids) {
+  async removeStaleObjects(existing, ids) {
     const keep = /* @__PURE__ */ new Set([...KEPT_IDS, ...ids]);
-    const existing = await this.getAdapterObjectsAsync();
     let removed = 0;
     const prefix = `${this.namespace}.`;
     for (const fullId of Object.keys(existing)) {
@@ -212,41 +221,44 @@ class Eta extends utils.Adapter {
     this.log.info(`Loaded variable info for ${loaded} ETA datapoints`);
   }
   async applyInfo(state, info) {
-    const unit = info.unit || this.units.get(state.uri) || void 0;
+    const obj = await this.getObjectAsync(state.id);
+    if (obj?.type !== "state") {
+      return;
+    }
+    const kind = (0, import_eta_values.kindOf)(info, this.texts.get(state.uri));
+    const writable = info.writable && kind !== "text" && kind !== "date";
+    const unit = kind === "number" ? info.unit || this.units.get(state.uri) || "" : "";
     const scale = info.scale || 1;
-    const states = info.options.length > 0 ? Object.fromEntries(info.options.map((option) => [option.label, option.label])) : void 0;
-    const type = info.options.length > 0 || info.type === "TEXT" ? "string" : "number";
-    await this.extendObject(state.id, {
+    const { unit: _unit, min: _min, max: _max, states: _states, ...kept } = obj.common;
+    const common = {
+      ...kept,
+      name: state.name,
+      desc: state.path.join(" \u203A "),
+      type: (0, import_eta_values.commonTypeFor)(kind),
+      role: (0, import_eta_values.roleFor)(kind, unit, writable),
+      read: true,
+      write: writable
+    };
+    if (unit) {
+      common.unit = unit;
+    }
+    if (kind === "boolean") {
+      common.states = { true: info.options[1].label, false: info.options[0].label };
+    } else if (kind === "option") {
+      common.states = Object.fromEntries(info.options.map((option) => [option.label, option.label]));
+    }
+    await this.setObjectAsync(state.id, {
       type: "state",
-      common: {
-        name: state.name,
-        desc: state.path.join(" \u203A "),
-        type,
-        role: (0, import_eta_values.roleFor)(unit ?? "", info.writable, info.options.length > 0),
-        read: true,
-        write: info.writable,
-        ...unit ? { unit } : {},
-        ...states ? { states } : {}
-      },
+      common,
       native: {
         uri: state.uri,
         path: state.path,
-        writable: info.writable,
+        writable,
+        info,
         ...info.min != null ? { writeMin: info.min / scale } : {},
         ...info.max != null ? { writeMax: info.max / scale } : {}
       }
     });
-    await this.dropRange(state.id);
-  }
-  /** The ETA range only limits input; readings such as elapsed durations exceed it and would warn on every poll. */
-  async dropRange(id) {
-    const obj = await this.getObjectAsync(id);
-    if (obj?.type !== "state" || obj.common.min === void 0 && obj.common.max === void 0) {
-      return;
-    }
-    delete obj.common.min;
-    delete obj.common.max;
-    await this.setObjectAsync(id, obj);
   }
   async publishErrors() {
     if (!this.client) {
@@ -276,7 +288,7 @@ class Eta extends utils.Adapter {
       await this.setState(id, { val: previous, ack: true });
       return;
     }
-    if (!info.writable) {
+    if (!info.writable || ["text", "date"].includes((0, import_eta_values.kindOf)(info, this.texts.get(uri)))) {
       this.log.warn(`Ignoring write to read-only ETA datapoint ${uri}`);
       await this.setState(id, { val: previous, ack: true });
       return;
