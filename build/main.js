@@ -36,6 +36,7 @@ class Eta extends utils.Adapter {
   groupStates = /* @__PURE__ */ new Set();
   infos = /* @__PURE__ */ new Map();
   lastValues = /* @__PURE__ */ new Map();
+  units = /* @__PURE__ */ new Map();
   constructor(options = {}) {
     super({
       ...options,
@@ -81,6 +82,9 @@ class Eta extends utils.Adapter {
           this.groupStates.add(state.id);
         }
         const reading = (0, import_eta_values.toReading)(value, this.infos.get(state.uri));
+        if (value.unit) {
+          this.units.set(state.uri, value.unit);
+        }
         this.lastValues.set(state.id, reading.value);
         await this.setState(state.id, { val: reading.value, ack: true });
       }
@@ -208,7 +212,7 @@ class Eta extends utils.Adapter {
     this.log.info(`Loaded variable info for ${loaded} ETA datapoints`);
   }
   async applyInfo(state, info) {
-    const unit = info.unit || void 0;
+    const unit = info.unit || this.units.get(state.uri) || void 0;
     const scale = info.scale || 1;
     const states = info.options.length > 0 ? Object.fromEntries(info.options.map((option) => [option.label, option.label])) : void 0;
     const type = info.options.length > 0 || info.type === "TEXT" ? "string" : "number";
@@ -218,20 +222,31 @@ class Eta extends utils.Adapter {
         name: state.name,
         desc: state.path.join(" \u203A "),
         type,
-        role: (0, import_eta_values.roleFor)(info.unit, info.writable, info.options.length > 0),
+        role: (0, import_eta_values.roleFor)(unit ?? "", info.writable, info.options.length > 0),
         read: true,
         write: info.writable,
         ...unit ? { unit } : {},
-        ...info.min != null ? { min: info.min / scale } : {},
-        ...info.max != null ? { max: info.max / scale } : {},
         ...states ? { states } : {}
       },
       native: {
         uri: state.uri,
         path: state.path,
-        writable: info.writable
+        writable: info.writable,
+        ...info.min != null ? { writeMin: info.min / scale } : {},
+        ...info.max != null ? { writeMax: info.max / scale } : {}
       }
     });
+    await this.dropRange(state.id);
+  }
+  /** The ETA range only limits input; readings such as elapsed durations exceed it and would warn on every poll. */
+  async dropRange(id) {
+    const obj = await this.getObjectAsync(id);
+    if (obj?.type !== "state" || obj.common.min === void 0 && obj.common.max === void 0) {
+      return;
+    }
+    delete obj.common.min;
+    delete obj.common.max;
+    await this.setObjectAsync(id, obj);
   }
   async publishErrors() {
     if (!this.client) {

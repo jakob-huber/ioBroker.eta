@@ -38,6 +38,10 @@ Writes are accepted only after the adapter has read the variable info and the bo
 
 ## Changelog
 
+### 0.1.1
+
+- Readings outside the boiler input range no longer log min/max warnings. The input range is still checked on writes. Units come from the reading when the variable info has none.
+
 ### 0.1.0
 
 - Readable state tree grouped by area, ETA function block and menu group. States with the old address ids are removed on start.

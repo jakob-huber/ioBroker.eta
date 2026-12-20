@@ -1,8 +1,21 @@
 {
     "common": {
         "name": "eta",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "news": {
+            "0.1.1": {
+                "en": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "de": "Keine Min/Max-Warnungen mehr für Werte außerhalb des Eingabebereichs; Einheiten aus den Messwerten",
+                "ru": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "pt": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "nl": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "fr": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "it": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "es": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "pl": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "uk": "No min/max warnings for readings outside the boiler input range; units taken from readings",
+                "zh-cn": "No min/max warnings for readings outside the boiler input range; units taken from readings"
+            },
             "0.1.0": {
                 "en": "Readable state tree grouped by area, ETA function block and menu group",
                 "de": "Lesbarer Objektbaum nach Bereich, ETA-Funktionsblock und Menügruppe",

@@ -16,6 +16,7 @@ class Eta extends utils.Adapter {
 	private readonly groupStates = new Set<string>();
 	private readonly infos = new Map<string, EtaVarInfo>();
 	private readonly lastValues = new Map<string, ioBroker.StateValue>();
+	private readonly units = new Map<string, string>();
 
 	public constructor(options: Partial<utils.AdapterOptions> = {}) {
 		super({
@@ -64,6 +65,9 @@ class Eta extends utils.Adapter {
 					this.groupStates.add(state.id);
 				}
 				const reading = toReading(value, this.infos.get(state.uri));
+				if (value.unit) {
+					this.units.set(state.uri, value.unit);
+				}
 				this.lastValues.set(state.id, reading.value);
 				await this.setState(state.id, { val: reading.value, ack: true });
 			}
@@ -197,7 +201,7 @@ class Eta extends utils.Adapter {
 	}
 
 	private async applyInfo(state: TreeState, info: EtaVarInfo): Promise<void> {
-		const unit = info.unit || undefined;
+		const unit = info.unit || this.units.get(state.uri) || undefined;
 		const scale = info.scale || 1;
 		const states =
 			info.options.length > 0
@@ -210,20 +214,32 @@ class Eta extends utils.Adapter {
 				name: state.name,
 				desc: state.path.join(" › "),
 				type,
-				role: roleFor(info.unit, info.writable, info.options.length > 0),
+				role: roleFor(unit ?? "", info.writable, info.options.length > 0),
 				read: true,
 				write: info.writable,
 				...(unit ? { unit } : {}),
-				...(info.min != null ? { min: info.min / scale } : {}),
-				...(info.max != null ? { max: info.max / scale } : {}),
 				...(states ? { states } : {}),
 			},
 			native: {
 				uri: state.uri,
 				path: state.path,
 				writable: info.writable,
+				...(info.min != null ? { writeMin: info.min / scale } : {}),
+				...(info.max != null ? { writeMax: info.max / scale } : {}),
 			},
 		});
+		await this.dropRange(state.id);
+	}
+
+	/** The ETA range only limits input; readings such as elapsed durations exceed it and would warn on every poll. */
+	private async dropRange(id: string): Promise<void> {
+		const obj = await this.getObjectAsync(id);
+		if (obj?.type !== "state" || (obj.common.min === undefined && obj.common.max === undefined)) {
+			return;
+		}
+		delete obj.common.min;
+		delete obj.common.max;
+		await this.setObjectAsync(id, obj);
 	}
 
 	private async publishErrors(): Promise<void> {
